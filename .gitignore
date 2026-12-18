@@ -1,0 +1,18 @@
+# Environnement virtuel
+llm_rag/
+
+# Secrets
+.env
+
+# Cache Python
+__pycache__/
+*.pyc
+
+# Index vectoriel (généré par build_index.py)
+chroma_db/
+
+# Vidéos de démo (trop lourdes pour Git)
+*.mp4
+
+# VS Code
+.vscode/
