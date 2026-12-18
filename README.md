@@ -1,15 +1,3 @@
----
-{
-  "id": "file_1tmtcaig",
-  "filetype": "document",
-  "filename": "README",
-  "created_at": "2026-12-18T00:18:30.805Z",
-  "updated_at": "2026-12-18T00:20:28.199Z",
-  "meta": {
-    "location": "/"
-  }
-}
----
 # Assistant Documentaire — Université X (RAG)
 
 Mini-assistant documentaire basé sur le **RAG (Retrieval-Augmented Generation)**.\
