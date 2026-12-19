@@ -30,18 +30,6 @@ EXTRAITS :
 USER_PROMPT = "Question : {question}\n\nRéponse :"
 
 
-def get_llm():
-    return ChatOpenAI(
-        model=Config.LLM_MODEL,
-        base_url=Config.LLM_BASE_URL,
-        api_key=Config.LLM_API_KEY,
-        temperature=0,
-        max_tokens=1500,          # laisse la place au thinking + à la réponse
-        timeout=45,
-        max_retries=2,
-        reasoning_effort="low",   
-    )
-
 def format_context(chunks) -> str:
     parts = []
     for i, c in enumerate(chunks, 1):
@@ -90,8 +78,44 @@ def retrieve(
     cutoff = max(floor, best * ratio)
     return [(doc, s) for doc, s in raw if s >= cutoff]
 
-def answer(question: str, k: int | None = None, floor: float | None = None) -> dict:
+def get_llm(provider: str = "gemini"):
+    """Retourne le LLM correspondant au provider choisi."""
+    if provider == Config.PROVIDER_OPENROUTER:
+        return ChatOpenAI(
+            model=Config.GROQ_MODEL,
+            base_url=Config.GROQ_BASE_URL,
+            api_key=Config.GROQ_API_KEY,
+            temperature=0,
+            max_tokens=600,
+            timeout=30,
+            max_retries=1,
+        )
 
+    # Par défaut : Gemini
+    return ChatOpenAI(
+        model=Config.LLM_MODEL,
+        base_url=Config.LLM_BASE_URL,
+        api_key=Config.LLM_API_KEY,
+        temperature=0,
+        max_tokens=1500,
+        timeout=45,
+        max_retries=2,
+        reasoning_effort="low",
+    )
+
+
+def get_groq_llm():
+    """Conservé pour compatibilité — équivaut à get_llm('openrouter')."""
+    return get_llm(Config.PROVIDER_OPENROUTER)
+
+
+def answer(
+    question: str,
+    k: int | None = None,
+    floor: float | None = None,
+    provider: str = "gemini",
+) -> dict:
+    """Pipeline RAG complet avec le provider choisi."""
     t0 = time.time()
     hits = retrieve(question, k=k, floor=floor)
     t_retrieve = time.time() - t0
@@ -103,6 +127,7 @@ def answer(question: str, k: int | None = None, floor: float | None = None) -> d
             "retrieved": [],
             "refused": True,
             "reason": f"Aucun passage pertinent (score < {Config.SIMILARITY_FLOOR}).",
+            "provider": provider,
             "timings": {
                 "retrieve": round(t_retrieve, 2),
                 "llm": 0.0,
@@ -116,7 +141,7 @@ def answer(question: str, k: int | None = None, floor: float | None = None) -> d
     ).partial(refusal=REFUSAL)
 
     t1 = time.time()
-    chain = prompt | get_llm() | StrOutputParser()
+    chain = prompt | get_llm(provider) | StrOutputParser()
     response = chain.invoke(
         {"context": format_context(chunks), "question": question}
     ).strip()
@@ -142,6 +167,7 @@ def answer(question: str, k: int | None = None, floor: float | None = None) -> d
         "retrieved": hits,
         "refused": response.strip().startswith(REFUSAL),
         "reason": None,
+        "provider": provider,
         "timings": {
             "retrieve": round(t_retrieve, 2),
             "llm": round(t_llm, 2),
@@ -149,50 +175,7 @@ def answer(question: str, k: int | None = None, floor: float | None = None) -> d
         },
     }
 
-def get_groq_llm():
-    return ChatOpenAI(
-        model=Config.GROQ_MODEL,
-        base_url=Config.GROQ_BASE_URL,
-        api_key=Config.GROQ_API_KEY,
-        temperature=0,
-        max_tokens=600,
-        timeout=30,
-        max_retries=1,   # évite les longues boucles de retry
-    )
 
 def answer_groq(question: str, k: int | None = None, floor: float | None = None) -> dict:
-    """Pipeline RAG identique mais avec Groq comme générateur, avec timings."""
-    t0 = time.time()
-    hits = retrieve(question, k=k, floor=floor)
-    t_retrieve = time.time() - t0
-
-    if not hits:
-        return {
-            "answer": REFUSAL,
-            "sources": [],
-            "refused": True,
-            "timings": {"retrieve": round(t_retrieve, 2), "llm": 0.0, "total": round(t_retrieve, 2)},
-        }
-
-    chunks = [d for d, _ in hits]
-    prompt = ChatPromptTemplate.from_messages(
-        [("system", SYSTEM_PROMPT), ("human", USER_PROMPT)]
-    ).partial(refusal=REFUSAL)
-
-    t1 = time.time()
-    chain = prompt | get_groq_llm() | StrOutputParser()
-    response = chain.invoke(
-        {"context": format_context(chunks), "question": question}
-    ).strip()
-    t_llm = time.time() - t1
-
-    return {
-        "answer": response,
-        "sources": hits,
-        "refused": response.strip().startswith(REFUSAL),
-        "timings": {
-            "retrieve": round(t_retrieve, 2),
-            "llm": round(t_llm, 2),
-            "total": round(t_retrieve + t_llm, 2),
-        },
-    }
+    """Wrapper de compatibilité — équivaut à answer(..., provider='openrouter')."""
+    return answer(question, k=k, floor=floor, provider=Config.PROVIDER_OPENROUTER)

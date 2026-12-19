@@ -41,3 +41,14 @@ class Config:
     GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://openrouter.ai/api/v1")
     GROQ_API_KEY = (os.getenv("GROQ_API_KEY") or "").strip()
     GROQ_MODEL = os.getenv("GROQ_MODEL", "meta-llama/llama-3.3-70b-instruct:free")
+
+        # --- Providers disponibles ---
+    PROVIDER_GEMINI = "gemini"
+    PROVIDER_OPENROUTER = "openrouter"
+    DEFAULT_PROVIDER = os.getenv("DEFAULT_PROVIDER", "openrouter")
+
+    # Labels affichés dans l'UI
+    PROVIDER_LABELS = {
+        "gemini": "Gemini 3.8 Flash",
+        "openrouter": "OpenRouter (free)",
+    }

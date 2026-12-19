@@ -172,7 +172,7 @@ def render_passage_card(rank: int, score: float, section: str, extrait: str) -> 
 
 
 # -----------------------------------------------------------------------------
-# État de session
+# État de session (initoalisation des variables)
 # -----------------------------------------------------------------------------
 if "query_input" not in st.session_state:
     st.session_state["query_input"] = ""
@@ -188,7 +188,8 @@ if "groq_result" not in st.session_state:
     st.session_state["groq_result"] = None
 if "baseline_result" not in st.session_state:
     st.session_state["baseline_result"] = None
-
+if "last_provider" not in st.session_state:
+    st.session_state["last_provider"] = Config.DEFAULT_PROVIDER
 
 # -----------------------------------------------------------------------------
 # En-tête
@@ -210,7 +211,16 @@ st.markdown(
 # -----------------------------------------------------------------------------
 with st.sidebar:
     st.markdown("### ⚙️ Paramètres")
-
+    provider = st.radio(
+        "🤖 Modèle LLM",
+        options=[Config.PROVIDER_GEMINI, Config.PROVIDER_OPENROUTER],
+        format_func=lambda p: Config.PROVIDER_LABELS[p],
+        index=[Config.PROVIDER_GEMINI, Config.PROVIDER_OPENROUTER].index(
+            Config.DEFAULT_PROVIDER
+        ),
+        help="Choisis le modèle qui génère la réponse. Le retrieval est identique.",
+        key="provider_choice",
+    )
     st.markdown("---")
     if st.button("🧹 Nouvelle session", use_container_width=True, key="btn_reset_session"):
         # Efface uniquement l'état d'affichage — le vectorstore n'est PAS touché
@@ -301,12 +311,13 @@ with col_b:
 if submitted and query_clean:
     try:
         with st.spinner("Recherche dans le corpus et génération de la réponse…"):
-            result = answer(query_clean, k=top_k, floor=floor)
+            result = answer(query_clean, k=top_k, floor=floor, provider=provider)
 
         st.session_state["last_result"] = result
         st.session_state["last_query"] = query_clean
         st.session_state["last_top_k"] = top_k
         st.session_state["last_floor"] = floor
+        st.session_state["last_provider"] = provider
         st.session_state["groq_result"] = None
         st.session_state["baseline_result"] = None
 
@@ -384,14 +395,13 @@ if result:
                     unsafe_allow_html=True,
                 )
 
-    # --- Timings Gemini ---
     if "timings" in result:
-        t = result["timings"]
-        st.caption(
-            f"⏱️ **Gemini 3.8 Flash (RAG)** — Retrieval : {t['retrieve']} s · "
-            f"LLM : {t['llm']} s · Total : {t['total']} s"
-        )
-
+      t = result["timings"]
+      label = Config.PROVIDER_LABELS.get(result.get("provider", "gemini"), "LLM")
+      st.caption(
+        f"⏱️ **{label} (RAG)** — Retrieval : {t['retrieve']} s · "
+        f"LLM : {t['llm']} s · Total : {t['total']} s"
+      )
     # --- Baseline (LLM seul, sans corpus) — calculée une seule fois ---
     if compare_baseline:
         st.markdown("---")
@@ -419,86 +429,102 @@ if result:
             )
 
     # -------------------------------------------------------------------------
-    # Comparaison Groq/OpenRouter (lazy : chargé uniquement au clic)
+    # Comparaison avec l'AUTRE provider (celui non sélectionné dans la sidebar)
     # -------------------------------------------------------------------------
-    st.markdown("---")
-    st.markdown("#### ⚡ Comparaison avec Groq / OpenRouter (RAG)")
+    other_provider = (
+        Config.PROVIDER_OPENROUTER
+        if provider == Config.PROVIDER_GEMINI
+        else Config.PROVIDER_GEMINI
+    )
+    other_label = Config.PROVIDER_LABELS[other_provider]
 
-    if st.button("⚡ Comparer avec Groq (RAG)", key="btn_compare_groq"):
-        if not Config.GROQ_API_KEY:
+    st.markdown("---")
+    st.markdown(f"#### ⚡ Comparer avec {other_label} (RAG)")
+
+    if st.button(f"⚡ Comparer avec {other_label}", key="btn_compare_other"):
+        key_missing = (
+            other_provider == Config.PROVIDER_OPENROUTER and not Config.GROQ_API_KEY
+        ) or (
+            other_provider == Config.PROVIDER_GEMINI and not Config.LLM_API_KEY
+        )
+        if key_missing:
             st.error(
-                "⚠️ `GROQ_API_KEY` manquante dans `.env`. "
-                "Ajoute-la pour activer la comparaison."
+                f"⚠️ Clé API manquante pour {other_label}. "
+                "Vérifie ton fichier `.env`."
             )
         else:
             try:
-                with st.spinner("Interrogation de Groq/OpenRouter (RAG)…"):
-                    groq_res = answer_groq(
+                with st.spinner(f"Interrogation de {other_label} (RAG)…"):
+                    other_res = answer(
                         last_query,
                         k=st.session_state["last_top_k"],
                         floor=st.session_state["last_floor"],
+                        provider=other_provider,
                     )
-                    st.session_state["groq_result"] = groq_res
+                    st.session_state["groq_result"] = other_res
             except Exception as e:
                 msg = str(e)
                 if "429" in msg or "RateLimit" in msg:
                     st.warning(
-                        "⏳ Le fournisseur gratuit est temporairement saturé (429). "
+                        "⏳ Le provider est temporairement saturé (429). "
                         "Attends 30 à 60 secondes puis réessaie."
                     )
                 else:
-                    st.error(f"Erreur lors de l'appel Groq/OpenRouter : {msg}")
+                    st.error(f"Erreur lors de l'appel {other_label} : {msg}")
 
-    # --- Affichage du résultat Groq/OpenRouter s'il existe ---
-    groq_res = st.session_state.get("groq_result")
-    if groq_res:
+    # --- Affichage du résultat alternatif s'il existe ---
+    other_res = st.session_state.get("groq_result")
+    if other_res:
         st.markdown("##### ⏱️ Comparaison des temps de réponse")
 
-        gem_total = result.get("timings", {}).get("total", 0.0)
-        groq_total = groq_res.get("timings", {}).get("total", 0.0)
+        main_total = result.get("timings", {}).get("total", 0.0)
+        other_total = other_res.get("timings", {}).get("total", 0.0)
+        main_label = Config.PROVIDER_LABELS.get(result.get("provider"), "LLM")
+        other_label_res = Config.PROVIDER_LABELS.get(
+            other_res.get("provider"), other_label
+        )
 
         c1, c2, c3 = st.columns(3)
         with c1:
-            st.metric("Gemini 3.8 Flash (RAG)", f"{gem_total:.2f} s")
+            st.metric(f"{main_label} (RAG)", f"{main_total:.2f} s")
         with c2:
-            st.metric("Groq / OpenRouter (RAG)", f"{groq_total:.2f} s")
+            st.metric(f"{other_label_res} (RAG)", f"{other_total:.2f} s")
         with c3:
-            if gem_total and groq_total:
-                if groq_total < gem_total:
+            if main_total and other_total:
+                if other_total < main_total:
                     st.metric(
-                        "Gain Groq/OpenRouter",
-                        f"−{gem_total - groq_total:.2f} s",
+                        f"Gain {other_label_res}",
+                        f"−{main_total - other_total:.2f} s",
                         delta_color="inverse",
                     )
                 else:
                     st.metric(
-                        "Gain Gemini",
-                        f"−{groq_total - gem_total:.2f} s",
+                        f"Gain {main_label}",
+                        f"−{other_total - main_total:.2f} s",
                         delta_color="inverse",
                     )
             else:
                 st.metric("Gain", "—")
 
-        # Détail des timings
-        g_t = groq_res.get("timings", {})
+        g_t = other_res.get("timings", {})
         st.caption(
-            f"**Gemini détail** — Retrieval : {result.get('timings', {}).get('retrieve', 0)} s · "
+            f"**{main_label} détail** — Retrieval : "
+            f"{result.get('timings', {}).get('retrieve', 0)} s · "
             f"LLM : {result.get('timings', {}).get('llm', 0)} s\n\n"
-            f"**Groq/OpenRouter détail** — Retrieval : {g_t.get('retrieve', 0)} s · "
-            f"LLM : {g_t.get('llm', 0)} s"
+            f"**{other_label_res} détail** — Retrieval : "
+            f"{g_t.get('retrieve', 0)} s · LLM : {g_t.get('llm', 0)} s"
         )
 
-        st.markdown("##### 📝 Réponse Groq / OpenRouter (RAG)")
-        if groq_res.get("refused"):
-            st.error(groq_res["answer"])
+        st.markdown(f"##### 📝 Réponse {other_label_res} (RAG)")
+        if other_res.get("refused"):
+            st.error(other_res["answer"])
         else:
-            st.success(groq_res["answer"])
+            st.success(other_res["answer"])
 
         st.caption(
-            "ℹ️ Groq/OpenRouter utilise le **même retrieval** que Gemini : les sources "
+            "ℹ️ Les deux providers utilisent le **même retrieval** : les sources "
             "sont identiques, seule la génération diffère."
         )
-
 elif not submitted:
     st.info(
         "👋 Posez une question ci-dessus ou cliquez sur un exemple dans la "
