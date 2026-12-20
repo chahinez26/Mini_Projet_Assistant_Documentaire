@@ -1,9 +1,9 @@
-"""Pipeline RAG contraint — LLM via endpoint OpenAI-compatible (Gemini)."""
+"""Pipeline RAG contraint — FreeLLMAPI uniquement."""
 import time
 
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_openai import ChatOpenAI          
+from langchain_openai import ChatOpenAI
 
 from .config import Config
 from .vectorstore import get_vectorstore
@@ -30,6 +30,20 @@ EXTRAITS :
 USER_PROMPT = "Question : {question}\n\nRéponse :"
 
 
+def get_llm(model: str | None = None):
+    """ChatOpenAI pointant sur FreeLLMAPI (routage auto si model='auto')."""
+    model_name = (model or Config.FREELLM_MODEL or "auto").strip() or "auto"
+    return ChatOpenAI(
+        model=model_name,
+        base_url=Config.FREELLM_BASE_URL,
+        api_key=Config.FREELLM_API_KEY,
+        temperature=Config.LLM_TEMPERATURE,
+        max_tokens=1200,
+        timeout=60,
+        max_retries=2,
+    )
+
+
 def format_context(chunks) -> str:
     parts = []
     for i, c in enumerate(chunks, 1):
@@ -41,12 +55,9 @@ def format_context(chunks) -> str:
         parts.append(f"{header}\n{c.page_content}\n")
     return "\n".join(parts)
 
-def retrieve(
-    question: str,
-    k: int | None = None,
-    floor: float | None = None,
-    ratio: float | None = None,
-):
+
+def retrieve(question, k=None, floor=None, ratio=None):
+    """Récupère les passages pertinents (dédupliqués, filtre relatif)."""
     k = k or Config.TOP_K
     floor = Config.SIMILARITY_FLOOR if floor is None else floor
     ratio = Config.RELATIVE_RATIO if ratio is None else ratio
@@ -56,10 +67,8 @@ def retrieve(
     if not raw:
         return []
 
-    # --- Déduplication par chunk_id ET par contenu exact ---
-    seen_ids = set()
-    seen_txt = set()
-    dedup = []
+    # Déduplication par chunk_id ET par contenu
+    seen_ids, seen_txt, dedup = set(), set(), []
     for doc, score in raw:
         cid = doc.metadata.get("chunk_id", id(doc))
         txt = doc.page_content.strip()[:200]
@@ -69,7 +78,6 @@ def retrieve(
         seen_txt.add(txt)
         dedup.append((doc, float(score)))
     raw = dedup
-    # --------------------------------------------------------
 
     best = max(s for _, s in raw)
     if best < floor:
@@ -78,44 +86,11 @@ def retrieve(
     cutoff = max(floor, best * ratio)
     return [(doc, s) for doc, s in raw if s >= cutoff]
 
-def get_llm(provider: str = "gemini"):
-    """Retourne le LLM correspondant au provider choisi."""
-    if provider == Config.PROVIDER_OPENROUTER:
-        return ChatOpenAI(
-            model=Config.GROQ_MODEL,
-            base_url=Config.GROQ_BASE_URL,
-            api_key=Config.GROQ_API_KEY,
-            temperature=0,
-            max_tokens=600,
-            timeout=30,
-            max_retries=1,
-        )
 
-    # Par défaut : Gemini
-    return ChatOpenAI(
-        model=Config.LLM_MODEL,
-        base_url=Config.LLM_BASE_URL,
-        api_key=Config.LLM_API_KEY,
-        temperature=0,
-        max_tokens=1500,
-        timeout=45,
-        max_retries=2,
-        reasoning_effort="low",
-    )
+def answer(question, k=None, floor=None, model=None) -> dict:
+    """Pipeline RAG complet avec timings."""
+    model_name = (model or Config.FREELLM_MODEL or "auto").strip() or "auto"
 
-
-def get_groq_llm():
-    """Conservé pour compatibilité — équivaut à get_llm('openrouter')."""
-    return get_llm(Config.PROVIDER_OPENROUTER)
-
-
-def answer(
-    question: str,
-    k: int | None = None,
-    floor: float | None = None,
-    provider: str = "gemini",
-) -> dict:
-    """Pipeline RAG complet avec le provider choisi."""
     t0 = time.time()
     hits = retrieve(question, k=k, floor=floor)
     t_retrieve = time.time() - t0
@@ -127,7 +102,7 @@ def answer(
             "retrieved": [],
             "refused": True,
             "reason": f"Aucun passage pertinent (score < {Config.SIMILARITY_FLOOR}).",
-            "provider": provider,
+            "model_used": model_name,
             "timings": {
                 "retrieve": round(t_retrieve, 2),
                 "llm": 0.0,
@@ -141,7 +116,7 @@ def answer(
     ).partial(refusal=REFUSAL)
 
     t1 = time.time()
-    chain = prompt | get_llm(provider) | StrOutputParser()
+    chain = prompt | get_llm(model_name) | StrOutputParser()
     response = chain.invoke(
         {"context": format_context(chunks), "question": question}
     ).strip()
@@ -167,15 +142,10 @@ def answer(
         "retrieved": hits,
         "refused": response.strip().startswith(REFUSAL),
         "reason": None,
-        "provider": provider,
+        "model_used": model_name,
         "timings": {
             "retrieve": round(t_retrieve, 2),
             "llm": round(t_llm, 2),
             "total": round(t_retrieve + t_llm, 2),
         },
     }
-
-
-def answer_groq(question: str, k: int | None = None, floor: float | None = None) -> dict:
-    """Wrapper de compatibilité — équivaut à answer(..., provider='openrouter')."""
-    return answer(question, k=k, floor=floor, provider=Config.PROVIDER_OPENROUTER)
