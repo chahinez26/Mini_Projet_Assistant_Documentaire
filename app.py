@@ -168,8 +168,7 @@ _defaults = {
     "last_top_k": Config.TOP_K,
     "last_floor": Config.SIMILARITY_FLOOR,
     "last_model": Config.FREELLM_MODEL,
-    "last_compare_model": Config.FREELLM_COMPARE_MODEL,
-    "second_result": None,
+    "last_actual_model": None,
     "baseline_result": None,
 }
 for k, v in _defaults.items():
@@ -201,8 +200,7 @@ with st.sidebar:
     if st.button("🧹 Nouvelle session", use_container_width=True, key="btn_reset_session"):
         for key in [
             "last_result", "last_query", "last_top_k", "last_floor",
-            "last_model", "last_compare_model",
-            "second_result", "baseline_result", "groq_result",
+            "last_model", "last_actual_model", "baseline_result",
             "query_input",
         ]:
             st.session_state.pop(key, None)
@@ -210,20 +208,18 @@ with st.sidebar:
 
     st.markdown("---")
 
-    # --- Sélection des modèles ---
+    # --- Modèle principal ---
     main_model = st.text_input(
         "🤖 Modèle principal",
-        value=st.session_state.get("main_model", Config.FREELLM_MODEL),
+        value=st.session_state.get("main_model_input", Config.FREELLM_MODEL),
         help="'auto' = routage automatique FreeLLMAPI. Sinon un ID de modèle (ex: gemini-2.5-flash, llama-3.3-70b).",
         key="main_model_input",
     ).strip() or "auto"
 
-    compare_model = st.text_input(
-        "⚖️ Modèle de comparaison",
-        value=st.session_state.get("compare_model", Config.FREELLM_COMPARE_MODEL),
-        help="Utilisé par le bouton 'Comparer'. Mets un ID différent du modèle principal.",
-        key="compare_model_input",
-    ).strip() or "auto"
+    # --- NOUVEAU : modèle réellement choisi par FreeLLMAPI ---
+    actual_model = st.session_state.get("last_actual_model")
+    if actual_model:
+        st.caption(f"🔀 Modèle choisi par FreeLLMAPI : `{actual_model}`")
 
     # --- Paramètres RAG ---
     top_k = st.slider(
@@ -269,8 +265,7 @@ with st.sidebar:
     st.markdown("---")
     st.caption(
         f"**FreeLLMAPI** : `{Config.FREELLM_BASE_URL}`\n\n"
-        f"**Modèle principal** : `{main_model}`\n\n"
-        f"**Modèle comparaison** : `{compare_model}`\n\n"
+        f"**Modèle demandé** : `{main_model}`\n\n"
         f"**Embeddings** : `{Config.EMBEDDING_MODEL.split('/')[-1]}`"
     )
 
@@ -313,15 +308,14 @@ if submitted and query_clean:
         st.session_state["last_top_k"] = top_k
         st.session_state["last_floor"] = floor
         st.session_state["last_model"] = main_model
-        st.session_state["last_compare_model"] = compare_model
-        st.session_state["second_result"] = None
+        st.session_state["last_actual_model"] = result.get("actual_model")
         st.session_state["baseline_result"] = None
 
     except Exception as e:
         msg = str(e)
         st.session_state["last_result"] = None
         st.session_state["last_query"] = ""
-        st.session_state["second_result"] = None
+        st.session_state["last_actual_model"] = None
         st.session_state["baseline_result"] = None
 
         if "429" in msg or "RateLimit" in msg or "RESOURCE_EXHAUSTED" in msg:
@@ -342,7 +336,7 @@ elif submitted and not query_clean:
 
 
 # -----------------------------------------------------------------------------
-# Affichage du résultat principal
+# Affichage du résultat
 # -----------------------------------------------------------------------------
 result = st.session_state["last_result"]
 last_query = st.session_state["last_query"]
@@ -393,14 +387,25 @@ if result:
                     unsafe_allow_html=True,
                 )
 
-    # --- Timings du modèle principal ---
+    # --- Timings (affiche le modèle demandé ET le modèle réellement utilisé) ---
     if "timings" in result:
         t = result["timings"]
-        model_used = result.get("model_used", "auto")
-        st.caption(
-            f"⏱️ **FreeLLMAPI · `{model_used}`** — Retrieval : {t['retrieve']} s · "
-            f"LLM : {t['llm']} s · Total : {t['total']} s"
-        )
+        requested = result.get("model_used", "auto")
+        actual = result.get("actual_model")
+
+        if actual and actual != requested:
+            st.caption(
+                f"⏱️ **FreeLLMAPI** (`{requested}` → `{actual}`) — "
+                f"Retrieval : {t['retrieve']} s · LLM : {t['llm']} s · "
+                f"Total : {t['total']} s"
+            )
+        else:
+            shown = actual or requested
+            st.caption(
+                f"⏱️ **FreeLLMAPI · `{shown}`** — "
+                f"Retrieval : {t['retrieve']} s · LLM : {t['llm']} s · "
+                f"Total : {t['total']} s"
+            )
 
     # --- Baseline (LLM seul, sans corpus) ---
     if compare_baseline:
@@ -419,96 +424,6 @@ if result:
                 "⚠️ Ce mode **n'utilise pas le corpus**. Le LLM peut inventer des "
                 "informations — c'est précisément ce que le RAG évite."
             )
-
-    # -------------------------------------------------------------------------
-    # Comparaison avec le modèle secondaire FreeLLMAPI
-    # -------------------------------------------------------------------------
-    st.markdown("---")
-    st.markdown(f"#### ⚡ Comparer avec `{compare_model}` (RAG)")
-
-    same_model = (main_model.strip().lower() == compare_model.strip().lower())
-    if same_model:
-        st.caption(
-            "ℹ️ Le modèle de comparaison est identique au modèle principal. "
-            "Change-le dans la sidebar pour comparer deux modèles différents."
-        )
-
-    if st.button(
-        f"⚡ Comparer avec `{compare_model}`",
-        key="btn_compare_second",
-        disabled=same_model,
-    ):
-        try:
-            with st.spinner(f"Interrogation de `{compare_model}` (RAG)…"):
-                second_res = answer(
-                    last_query,
-                    k=st.session_state["last_top_k"],
-                    floor=st.session_state["last_floor"],
-                    model=compare_model,
-                )
-                st.session_state["second_result"] = second_res
-        except Exception as e:
-            msg = str(e)
-            if "429" in msg or "RateLimit" in msg:
-                st.warning(
-                    "⏳ Modèle de comparaison temporairement saturé (429). "
-                    "Attends 30 à 60 s puis réessaie."
-                )
-            else:
-                st.error(f"Erreur sur `{compare_model}` : {msg}")
-
-    # --- Affichage du résultat secondaire ---
-    second_res = st.session_state.get("second_result")
-    if second_res:
-        st.markdown("##### ⏱️ Comparaison des temps de réponse")
-
-        main_total = result.get("timings", {}).get("total", 0.0)
-        second_total = second_res.get("timings", {}).get("total", 0.0)
-
-        main_label = f"`{result.get('model_used', 'auto')}`"
-        second_label = f"`{second_res.get('model_used', 'auto')}`"
-
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            st.metric(f"Principal {main_label}", f"{main_total:.2f} s")
-        with c2:
-            st.metric(f"Comparaison {second_label}", f"{second_total:.2f} s")
-        with c3:
-            if main_total and second_total:
-                if second_total < main_total:
-                    st.metric(
-                        "Gain comparaison",
-                        f"−{main_total - second_total:.2f} s",
-                        delta_color="inverse",
-                    )
-                else:
-                    st.metric(
-                        "Gain principal",
-                        f"−{second_total - main_total:.2f} s",
-                        delta_color="inverse",
-                    )
-            else:
-                st.metric("Gain", "—")
-
-        g_t = second_res.get("timings", {})
-        st.caption(
-            f"**{main_label} détail** — Retrieval : "
-            f"{result.get('timings', {}).get('retrieve', 0)} s · "
-            f"LLM : {result.get('timings', {}).get('llm', 0)} s\n\n"
-            f"**{second_label} détail** — Retrieval : "
-            f"{g_t.get('retrieve', 0)} s · LLM : {g_t.get('llm', 0)} s"
-        )
-
-        st.markdown(f"##### 📝 Réponse {second_label} (RAG)")
-        if second_res.get("refused"):
-            st.error(second_res["answer"])
-        else:
-            st.success(second_res["answer"])
-
-        st.caption(
-            "ℹ️ Les deux modèles utilisent le **même retrieval** : les sources "
-            "sont identiques, seule la génération diffère."
-        )
 
 elif not submitted:
     st.info(

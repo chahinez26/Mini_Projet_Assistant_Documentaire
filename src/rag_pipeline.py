@@ -67,7 +67,6 @@ def retrieve(question, k=None, floor=None, ratio=None):
     if not raw:
         return []
 
-    # Déduplication par chunk_id ET par contenu
     seen_ids, seen_txt, dedup = set(), set(), []
     for doc, score in raw:
         cid = doc.metadata.get("chunk_id", id(doc))
@@ -87,8 +86,30 @@ def retrieve(question, k=None, floor=None, ratio=None):
     return [(doc, s) for doc, s in raw if s >= cutoff]
 
 
+def _extract_content(ai_msg) -> str:
+    """Extrait le texte d'un AIMessage (str ou list de parts selon la version)."""
+    content = ai_msg.content
+    if isinstance(content, list):
+        return "".join(
+            (part.get("text", "") if isinstance(part, dict) else str(part))
+            for part in content
+        ).strip()
+    return str(content).strip()
+
+
+def _extract_actual_model(ai_msg, fallback: str) -> str:
+    """Extrait le modèle réellement utilisé depuis response_metadata."""
+    meta = getattr(ai_msg, "response_metadata", {}) or {}
+    return (
+        meta.get("model_name")
+        or meta.get("model")
+        or meta.get("model_id")
+        or fallback
+    )
+
+
 def answer(question, k=None, floor=None, model=None) -> dict:
-    """Pipeline RAG complet avec timings."""
+    """Pipeline RAG complet avec timings ET modèle réellement utilisé."""
     model_name = (model or Config.FREELLM_MODEL or "auto").strip() or "auto"
 
     t0 = time.time()
@@ -103,6 +124,7 @@ def answer(question, k=None, floor=None, model=None) -> dict:
             "refused": True,
             "reason": f"Aucun passage pertinent (score < {Config.SIMILARITY_FLOOR}).",
             "model_used": model_name,
+            "actual_model": None,
             "timings": {
                 "retrieve": round(t_retrieve, 2),
                 "llm": 0.0,
@@ -115,12 +137,16 @@ def answer(question, k=None, floor=None, model=None) -> dict:
         [("system", SYSTEM_PROMPT), ("human", USER_PROMPT)]
     ).partial(refusal=REFUSAL)
 
+    # Sans StrOutputParser pour pouvoir lire response_metadata
     t1 = time.time()
-    chain = prompt | get_llm(model_name) | StrOutputParser()
-    response = chain.invoke(
+    chain = prompt | get_llm(model_name)
+    ai_msg = chain.invoke(
         {"context": format_context(chunks), "question": question}
-    ).strip()
+    )
     t_llm = time.time() - t1
+
+    response = _extract_content(ai_msg)
+    actual_model = _extract_actual_model(ai_msg, model_name)
 
     sources = [
         {
@@ -140,9 +166,10 @@ def answer(question, k=None, floor=None, model=None) -> dict:
         "answer": response,
         "sources": sources,
         "retrieved": hits,
-        "refused": response.strip().startswith(REFUSAL),
+        "refused": response.startswith(REFUSAL),
         "reason": None,
         "model_used": model_name,
+        "actual_model": actual_model,
         "timings": {
             "retrieve": round(t_retrieve, 2),
             "llm": round(t_llm, 2),
