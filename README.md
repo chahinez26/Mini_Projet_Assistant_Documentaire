@@ -1,15 +1,4 @@
 ---
-{
-  "id": "file_zls4a39h",
-  "filetype": "document",
-  "filename": "README",
-  "created_at": "2026-12-22T00:34:18.541Z",
-  "updated_at": "2026-12-22T11:41:51.585Z",
-  "meta": {
-    "location": "/"
-  }
-}
----
 # Assistant Documentaire — Université X
 
 Mini-assistant documentaire basé sur le **RAG (Retrieval-Augmented Generation)**.\
@@ -18,7 +7,7 @@ Il répond aux questions des étudiants **uniquement à partir du corpus officie
 ---
 
 ## Vidéo de démonstration
-
+<video src="https://github.com/user-attachments/assets/3b4ddb36-0553-4bda-b936-9b77bc00addb" controls width="100%"></video>
 ---
 
 ## Fonctionnalités
