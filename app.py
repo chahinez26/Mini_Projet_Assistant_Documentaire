@@ -1,4 +1,7 @@
-"""Assistant documentaire Université X — FreeLLMAPI (22 modèles, routage auto)."""
+"""
+Assistant documentaire universitaire
+Interface Streamlit modernisée — backend RAG conservé.
+"""
 
 import html
 import re
@@ -11,157 +14,534 @@ from src.rag_pipeline import answer
 from src.baseline import answer_llm_alone
 from src.vectorstore import get_vectorstore
 
-# Précharge l'index et le modèle d'embedding une seule fois
-get_vectorstore()
 
-# -----------------------------------------------------------------------------
-# Configuration de la page
-# -----------------------------------------------------------------------------
+# ---------------------------------------------------------------------
+# Configuration de la page — doit être le premier appel Streamlit
+# ---------------------------------------------------------------------
 st.set_page_config(
-    page_title="Assistant Documentaire — Université X",
-    page_icon="🎓",
+    page_title="Assistant documentaire | Université X",
+    page_icon=None,
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# -----------------------------------------------------------------------------
-# CSS custom
-# -----------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------
+# Préchargement de la base vectorielle
+# ---------------------------------------------------------------------
+@st.cache_resource(show_spinner="Chargement de la base documentaire...")
+def load_vectorstore():
+    return get_vectorstore()
+
+
+try:
+    load_vectorstore()
+    index_available = True
+except Exception as exc:
+    index_available = False
+    index_error = str(exc)
+
+
+# ---------------------------------------------------------------------
+# Identité visuelle
+# ---------------------------------------------------------------------
 st.markdown(
     """
     <style>
-        .main-header {
-            background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%);
-            padding: 2rem 2rem 1.5rem 2rem;
-            border-radius: 14px;
-            color: white;
-            margin-bottom: 1.5rem;
-            box-shadow: 0 6px 24px rgba(30, 58, 138, 0.25);
-        }
-        .main-header h1 { margin: 0; font-size: 1.9rem; font-weight: 700; }
-        .main-header p  { margin: .4rem 0 0 0; opacity: .92; font-size: 1rem; }
+    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
 
-        .answer-ok {
-            background: #f0fdf4;
-            border-left: 5px solid #22c55e;
-            padding: 1rem 1.2rem;
-            border-radius: 10px;
-            font-size: 1.02rem;
-            line-height: 1.6;
-        }
-        .answer-refused {
-            background: #fef2f2;
-            border-left: 5px solid #ef4444;
-            padding: 1rem 1.2rem;
-            border-radius: 10px;
-            color: #7f1d1d;
-            font-size: 1.02rem;
-        }
-        .source-card {
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 10px;
-            padding: 1rem 1.2rem;
-            margin-bottom: .7rem;
-        }
-        .source-tag {
-            display: inline-block;
-            background: #dbeafe;
-            color: #1e40af;
-            padding: 2px 10px;
-            border-radius: 999px;
-            font-size: .78rem;
-            font-weight: 600;
-            margin-right: .5rem;
-        }
-        .score-badge {
-            display: inline-block;
-            background: #e0e7ff;
-            color: #3730a3;
-            padding: 2px 10px;
-            border-radius: 999px;
-            font-size: .78rem;
-            font-weight: 600;
-        }
-        .extract-quote {
-            background: #ffffff;
-            border-left: 3px solid #94a3b8;
-            padding: .6rem .9rem;
-            margin-top: .5rem;
-            font-family: 'Georgia', serif;
-            font-size: .93rem;
-            color: #334155;
-        }
-        div.stButton > button[kind="primary"],
-        div.stButton > button[data-testid="stBaseButton-primary"] {
-            background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%);
-            color: #ffffff;
-            border: none;
-            font-weight: 600;
-            box-shadow: 0 4px 12px rgba(30, 58, 138, 0.30);
-            transition: all .15s ease;
-        }
-        div.stButton > button[kind="primary"]:hover,
-        div.stButton > button[data-testid="stBaseButton-primary"]:hover {
-            background: linear-gradient(135deg, #1e40af 0%, #2563eb 100%);
-            box-shadow: 0 6px 18px rgba(30, 58, 138, 0.40);
-            transform: translateY(-1px);
-        }
-        div.stButton > button[kind="primary"]:active,
-        div.stButton > button[data-testid="stBaseButton-primary"]:active {
-            transform: translateY(0);
-            box-shadow: 0 2px 8px rgba(30, 58, 138, 0.30);
-        }
-        div.stButton > button[kind="primary"]:focus,
-        div.stButton > button[data-testid="stBaseButton-primary"]:focus {
-            outline: none;
-            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.35);
-        }
+    :root {
+        --navy: #14243A;
+        --blue: #315E91;
+        --blue-light: #EAF1F8;
+        --text: #243247;
+        --muted: #718096;
+        --border: #E3E9F0;
+        --surface: #FFFFFF;
+        --background: #F5F7FA;
+    }
+
+    html, body, [class*="css"] {
+        font-family: 'DM Sans', sans-serif;
+        color: var(--text);
+    }
+
+    .stApp { background: var(--background); }
+    [data-testid="stHeader"] { background: transparent; }
+    [data-testid="stToolbar"] { right: 2rem; }
+
+    .block-container {
+        max-width: 1440px;
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+    }
+
+    section[data-testid="stSidebar"] {
+        background: #FFFFFF;
+        border-right: 1px solid var(--border);
+    }
+    section[data-testid="stSidebar"] > div {
+        padding-top: 0.35rem !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+        padding-top: 0.35rem !important;
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 0 24px 0;
+        margin-top: -0.35rem;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 24px;
+    }
+    .brand-mark {
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--navy);
+        color: white;
+        font-family: 'Manrope', sans-serif;
+        font-weight: 800;
+        font-size: 17px;
+        letter-spacing: -1px;
+    }
+    .brand-name {
+        color: var(--navy);
+        font-family: 'Manrope', sans-serif;
+        font-size: 15px;
+        font-weight: 800;
+        line-height: 1.25;
+    }
+    .brand-subtitle {
+        color: var(--muted);
+        font-size: 11px;
+        margin-top: 3px;
+    }
+
+    .eyebrow {
+        color: var(--blue);
+        text-transform: uppercase;
+        letter-spacing: 1.7px;
+        font-size: 11px;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+    .page-title {
+        color: var(--navy);
+        font-family: 'Manrope', sans-serif;
+        font-size: clamp(27px, 3vw, 38px);
+        line-height: 1.2;
+        font-weight: 800;
+        letter-spacing: -1.2px;
+        margin: 0;
+    }
+    .page-description {
+        color: var(--muted);
+        font-size: 15px;
+        line-height: 1.7;
+        max-width: 760px;
+        margin-top: 12px;
+    }
+    .top-line {
+        height: 1px;
+        background: var(--border);
+        margin: 26px 0 25px 0;
+    }
+
+    .status-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px;
+        margin-top: 22px;
+    }
+    .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        border: 1px solid var(--border);
+        background: #FFFFFF;
+        color: #526176;
+        padding: 7px 11px;
+        border-radius: 7px;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    .status-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #26966D;
+        display: inline-block;
+    }
+
+    .section-heading {
+        color: var(--navy);
+        font-family: 'Manrope', sans-serif;
+        font-size: 17px;
+        font-weight: 800;
+        margin: 0 0 12px 0;
+    }
+    .section-caption {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: -5px;
+        margin-bottom: 16px;
+    }
+
+    .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 22px 24px;
+        margin: 12px 0 18px 0;
+        box-shadow: 0 3px 12px rgba(25, 42, 62, 0.035);
+    }
+    .answer-label {
+        color: var(--blue);
+        text-transform: uppercase;
+        letter-spacing: 1.3px;
+        font-size: 10px;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+    .answer-text {
+        color: #26364B;
+        font-size: 15px;
+        line-height: 1.85;
+        white-space: normal;
+    }
+    .refusal-panel {
+        background: #FFF8F7;
+        border: 1px solid #F0D8D4;
+        border-left: 4px solid #C56B5D;
+        border-radius: 10px;
+        padding: 18px 20px;
+        color: #783F38;
+        line-height: 1.7;
+    }
+
+    /* --- Métadonnées du modèle utilisé --- */
+    .result-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin: 0 0 16px 0;
+    }
+    .meta-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 6px 10px;
+        font-size: 12px;
+        color: #526176;
+        font-weight: 500;
+    }
+    .meta-pill strong {
+        color: var(--navy);
+        font-weight: 700;
+        font-family: 'Manrope', sans-serif;
+    }
+    .meta-pill.model-active {
+        background: var(--blue-light);
+        border-color: #C5D8EC;
+        color: var(--blue);
+    }
+    .meta-pill.model-active strong {
+        color: var(--navy);
+    }
+    .sidebar-model-card {
+        background: #F8FAFC;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-top: 8px;
+    }
+    .sidebar-model-label {
+        color: var(--muted);
+        font-size: 11px;
+        margin-bottom: 4px;
+    }
+    .sidebar-model-value {
+        color: var(--navy);
+        font-family: 'Manrope', sans-serif;
+        font-size: 13px;
+        font-weight: 700;
+        word-break: break-word;
+    }
+
+    .source-card {
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        padding: 15px 17px;
+        margin: 9px 0;
+    }
+    .source-title {
+        color: var(--navy);
+        font-size: 14px;
+        font-weight: 700;
+        margin-bottom: 5px;
+    }
+    .source-file {
+        color: var(--muted);
+        font-size: 11px;
+        overflow-wrap: anywhere;
+    }
+    .passage-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 9px;
+    }
+    .tag {
+        display: inline-block;
+        color: #315E91;
+        background: #EAF1F8;
+        border-radius: 5px;
+        padding: 4px 8px;
+        font-size: 10px;
+        font-weight: 700;
+    }
+    .score {
+        color: #53647A;
+        background: #F0F3F7;
+        border-radius: 5px;
+        padding: 4px 8px;
+        font-size: 10px;
+        font-weight: 600;
+    }
+    .extract {
+        color: #59677A;
+        background: #F8FAFC;
+        border-left: 2px solid #B8C8D9;
+        padding: 10px 13px;
+        border-radius: 0 6px 6px 0;
+        font-size: 12px;
+        line-height: 1.7;
+    }
+
+    .metric-box {
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 13px 15px;
+        min-height: 76px;
+    }
+    .metric-name {
+        color: var(--muted);
+        font-size: 11px;
+        margin-bottom: 5px;
+    }
+    .metric-value {
+        color: var(--navy);
+        font-family: 'Manrope', sans-serif;
+        font-size: 19px;
+        font-weight: 800;
+    }
+
+    .welcome-card {
+        text-align: center;
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 15px;
+        padding: 38px 25px;
+        margin: 6px 0 24px 0;
+    }
+    .welcome-title {
+        color: var(--navy);
+        font-family: 'Manrope', sans-serif;
+        font-size: 20px;
+        font-weight: 800;
+        margin-bottom: 8px;
+    }
+    .welcome-text {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.7;
+    }
+
+    div[data-testid="stTextArea"] textarea,
+    div[data-testid="stTextInput"] input {
+        border: 1px solid #D7E0E9;
+        border-radius: 9px;
+        background: #FFFFFF;
+        color: var(--text);
+    }
+    div[data-testid="stTextArea"] textarea:focus,
+    div[data-testid="stTextInput"] input:focus {
+        border-color: #6D91B8;
+        box-shadow: 0 0 0 2px rgba(49, 94, 145, 0.10);
+    }
+
+    .stButton > button {
+        border-radius: 8px;
+        font-weight: 600;
+        min-height: 40px;
+        transition: all .15s ease;
+    }
+    .stButton > button[kind="primary"],
+    .stButton > button[data-testid="stBaseButton-primary"] {
+        background: var(--navy);
+        color: white;
+        border: 1px solid var(--navy);
+    }
+    .stButton > button[kind="primary"]:hover,
+    .stButton > button[data-testid="stBaseButton-primary"]:hover {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: white;
+    }
+    .stButton > button[kind="secondary"],
+    .stButton > button[data-testid="stBaseButton-secondary"] {
+        background: #FFFFFF;
+        color: #43546A;
+        border: 1px solid var(--border);
+    }
+    .stButton > button[kind="secondary"]:hover,
+    .stButton > button[data-testid="stBaseButton-secondary"]:hover {
+        border-color: #9FB4CA;
+        color: var(--navy);
+    }
+
+    div[data-testid="stExpander"] {
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+    }
+    .footer {
+        border-top: 1px solid var(--border);
+        margin-top: 45px;
+        padding-top: 16px;
+        color: #8A96A6;
+        font-size: 11px;
+        text-align: center;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
 
-# -----------------------------------------------------------------------------
-# Helpers d'affichage
-# -----------------------------------------------------------------------------
-def clean_html(text: str) -> str:
-    s = html.escape(str(text or ""))
-    s = re.sub(r"\n+", "<br>", s)
-    return s.strip()
+# ---------------------------------------------------------------------
+# Fonctions utilitaires d'affichage
+# ---------------------------------------------------------------------
+def safe_html(value):
+    """Échappe le contenu avant de l'insérer dans du HTML."""
+    value = html.escape(str(value or ""))
+    return re.sub(r"\n+", "<br>", value)
 
 
-def render_source_document(source_file: str, titre: str) -> str:
-    safe_titre = clean_html(titre or source_file)
-    safe_source = clean_html(source_file)
-    return (
-        f'<div class="source-card" style="margin-bottom:.6rem;">'
-        f'<div style="font-weight:700;color:#0f172a;font-size:1.05rem;">📄 {safe_titre}</div>'
-        f'<div style="color:#475569;font-size:.88rem;margin-top:.2rem;">'
-        f'<code>{safe_source}</code></div>'
-        f'</div>'
+def render_source_document(source_file, title):
+    return f"""
+    <div class="source-card">
+        <div class="source-title">{safe_html(title or source_file)}</div>
+        <div class="source-file">{safe_html(source_file)}</div>
+    </div>
+    """
+
+
+def render_passage_card(rank, score, section, excerpt):
+    section_html = (
+        f'<span class="tag">{safe_html(section)}</span>' if section else ""
+    )
+    try:
+        score_text = f"{float(score):.4f}"
+    except (TypeError, ValueError):
+        score_text = str(score)
+
+    return f"""
+    <div class="source-card" style="margin-left:18px;">
+        <div class="passage-meta">
+            <span class="tag">Passage {rank}</span>
+            {section_html}
+            <span class="score">Similarité : {safe_html(score_text)}</span>
+        </div>
+        <div class="extract">{safe_html(excerpt)}</div>
+    </div>
+    """
+
+
+def metric_card(label, value):
+    st.markdown(
+        f"""
+        <div class="metric-box">
+            <div class="metric-name">{safe_html(label)}</div>
+            <div class="metric-value">{safe_html(value)}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
 
-def render_passage_card(rank: int, score: float, section: str, extrait: str) -> str:
-    safe_section = clean_html(section)
-    safe_extrait = clean_html(extrait)
-    section_part = f" · 📑 {safe_section}" if safe_section else ""
-    return (
-        f'<div class="source-card" style="margin-left:1rem;margin-bottom:.6rem;">'
-        f'<span class="source-tag">Source {rank}</span> '
-        f'<span class="score-badge">score {score}</span>'
-        f'{section_part}'
-        f'<div class="extract-quote">« {safe_extrait}… »</div>'
-        f'</div>'
+def render_result_meta(result):
+    """Affiche le modèle réellement utilisé par FreeLLMAPI + timings."""
+    if not result:
+        return
+
+    requested = (result.get("model_used") or Config.FREELLM_MODEL or "auto")
+    actual = result.get("actual_model")
+    timings = result.get("timings") or {}
+
+    if result.get("refused") and not actual:
+        actual_html = (
+            '<span class="meta-pill model-active">'
+            '🤖 LLM : <strong>non appelé</strong> '
+            '<span style="font-weight:400;">(refus avant génération)</span>'
+            '</span>'
+        )
+    else:
+        actual_display = actual or requested
+        actual_html = (
+            f'<span class="meta-pill model-active">'
+            f'🤖 Modèle FreeLLMAPI : <strong>{safe_html(actual_display)}</strong>'
+            f'</span>'
+        )
+
+    pills = [actual_html]
+
+    if actual and str(actual).strip().lower() != str(requested).strip().lower():
+        pills.append(
+            f'<span class="meta-pill">Routage demandé : '
+            f'<strong>{safe_html(requested)}</strong></span>'
+        )
+
+    if timings:
+        total = timings.get("total")
+        retrieve = timings.get("retrieve")
+        llm = timings.get("llm")
+        if total is not None:
+            detail = []
+            if retrieve is not None:
+                detail.append(f"retrieval {retrieve} s")
+            if llm is not None:
+                detail.append(f"LLM {llm} s")
+            detail_txt = f" ({' · '.join(detail)})" if detail else ""
+            pills.append(
+                f'<span class="meta-pill">⏱️ Total : '
+                f'<strong>{safe_html(total)} s</strong>'
+                f'<span style="font-weight:400;">{safe_html(detail_txt)}</span></span>'
+            )
+
+    st.markdown(
+        '<div class="result-meta">' + "".join(pills) + "</div>",
+        unsafe_allow_html=True,
     )
 
 
-# -----------------------------------------------------------------------------
+# ---------------------------------------------------------------------
 # État de session
-# -----------------------------------------------------------------------------
-_defaults = {
+# ---------------------------------------------------------------------
+defaults = {
     "query_input": "",
     "last_result": None,
     "last_query": "",
@@ -171,262 +551,362 @@ _defaults = {
     "last_actual_model": None,
     "baseline_result": None,
 }
-for k, v in _defaults.items():
-    if k not in st.session_state:
-        st.session_state[k] = v
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
-# -----------------------------------------------------------------------------
-# En-tête
-# -----------------------------------------------------------------------------
+EXAMPLES = [
+    "Puis-je m'inscrire après le 15 septembre ?",
+    "Quelle est la part de l'évaluation continue dans la note finale ?",
+    "Quels documents faut-il pour demander une bourse sociale ?",
+    "Un étudiant ayant une moyenne de 11 peut-il obtenir la bourse sociale ?",
+    "Combien d'appareils peuvent se connecter au Wi-Fi X-Campus ?",
+    "Que faire si j'ai perdu l'accès à mon compte étudiant ?",
+    "Quelle est la durée minimale d'un stage de licence ?",
+    "La bibliothèque est-elle ouverte le samedi 3 octobre 2026 ?",
+    "Puis-je emprunter 12 livres à la bibliothèque ?",
+    "L'université peut-elle me demander mon mot de passe par courriel ?",
+    "Que se passe-t-il si je suis absent à un examen sans justificatif ?",
+    "Quand a lieu la session de rattrapage ?",
+]
+
+
+# ---------------------------------------------------------------------
+# Barre latérale
+# ---------------------------------------------------------------------
+with st.sidebar:
+    st.markdown(
+        """
+        <div class="brand">
+            <div class="brand-mark">AD</div>
+            <div>
+                <div class="brand-name">Assistant documentaire</div>
+                <div class="brand-subtitle">Portail universitaire</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("#### Configuration")
+
+    if st.button("Nouvelle conversation", use_container_width=True):
+        for key in (
+            "last_result",
+            "last_query",
+            "last_actual_model",
+            "baseline_result",
+            "query_input",
+        ):
+            st.session_state[key] = None if key != "query_input" else ""
+        st.rerun()
+
+    st.markdown("#### Paramètres de recherche")
+
+    top_k = st.slider(
+        "Nombre de passages (Top-k)",
+        min_value=1,
+        max_value=10,
+        value=int(Config.TOP_K),
+        help="Nombre de passages documentaires récupérés.",
+    )
+
+    floor = st.slider(
+        "Seuil de similarité",
+        min_value=0.0,
+        max_value=0.4,
+        value=float(Config.SIMILARITY_FLOOR),
+        step=0.05,
+        help="En dessous de ce seuil, la question peut être refusée.",
+    )
+
+    compare_baseline = st.checkbox(
+        "Activer la comparaison avec un LLM seul",
+        value=False,
+        help="Compare la réponse RAG à une réponse générée sans consulter le corpus.",
+    )
+
+    # --- Affichage du dernier modèle FreeLLMAPI utilisé ---
+    last_actual = st.session_state.get("last_actual_model")
+    last_result = st.session_state.get("last_result")
+    if last_actual or (last_result and last_result.get("refused")):
+        st.markdown(
+            '<div class="top-line" style="margin:18px 0 14px 0;"></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown("#### Dernière requête")
+        if last_actual:
+            st.markdown(
+                f"""
+                <div class="sidebar-model-card">
+                    <div class="sidebar-model-label">Modèle utilisé par FreeLLMAPI</div>
+                    <div class="sidebar-model-value">{safe_html(last_actual)}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        elif last_result and last_result.get("refused"):
+            st.markdown(
+                """
+                <div class="sidebar-model-card">
+                    <div class="sidebar-model-label">Modèle utilisé</div>
+                    <div class="sidebar-model-value">Aucun appel LLM (refus niveau 1)</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+# ---------------------------------------------------------------------
+# En-tête principal
+# ---------------------------------------------------------------------
 st.markdown(
-    """
-    <div class="main-header">
-        <h1>🎓 Assistant Documentaire — Université X</h1>
-        <p>Posez vos questions sur les inscriptions, examens, bourses, stages,
-        bibliothèque, vie étudiante et ressources numériques.</p>
-    </div>
-    """,
+    '<h1 class="page-title">Assistant documentaire</h1>',
     unsafe_allow_html=True,
 )
 
-
-# -----------------------------------------------------------------------------
-# Sidebar
-# -----------------------------------------------------------------------------
-with st.sidebar:
-    st.markdown("### ⚙️ Paramètres")
-
-    if st.button("🧹 Nouvelle session", use_container_width=True, key="btn_reset_session"):
-        for key in [
-            "last_result", "last_query", "last_top_k", "last_floor",
-            "last_model", "last_actual_model", "baseline_result",
-            "query_input",
-        ]:
-            st.session_state.pop(key, None)
-        st.rerun()
-
-    st.markdown("---")
-
-    # --- Modèle principal ---
-    main_model = st.text_input(
-        "🤖 Modèle principal",
-        value=st.session_state.get("main_model_input", Config.FREELLM_MODEL),
-        help="'auto' = routage automatique FreeLLMAPI. Sinon un ID de modèle (ex: gemini-2.5-flash, llama-3.3-70b).",
-        key="main_model_input",
-    ).strip() or "auto"
-
-    # --- NOUVEAU : modèle réellement choisi par FreeLLMAPI ---
-    actual_model = st.session_state.get("last_actual_model")
-    if actual_model:
-        st.caption(f"🔀 Modèle choisi par FreeLLMAPI : `{actual_model}`")
-
-    # --- Paramètres RAG ---
-    top_k = st.slider(
-        "Passages récupérés (top-k)",
-        1, 10, Config.TOP_K,
-        help="Nombre de passages candidats interrogés dans la base vectorielle.",
-    )
-    floor = st.slider(
-        "Plancher de similarité",
-        0.0, 0.4, Config.SIMILARITY_FLOOR, 0.05,
-        help="Score cosine minimum. En dessous → refus (question hors sujet).",
-    )
-    compare_baseline = st.checkbox(
-        "🔬 Comparer avec un LLM sans corpus",
-        value=False,
-        help="Affiche la réponse du LLM seul (sans RAG) pour illustrer les hallucinations.",
-    )
-
-    st.markdown("---")
-    st.markdown("### 💡 Questions de test")
-
-    examples = [
-        "Puis-je m'inscrire après le 15 septembre ?",
-        "Quelle est la part de l'évaluation continue dans la note finale ?",
-        "Quels documents faut-il pour demander une bourse sociale ?",
-        "Un étudiant ayant une moyenne de 11 peut-il obtenir la bourse sociale ?",
-        "Combien d'appareils peuvent se connecter au Wi-Fi X-Campus ?",
-        "Que faire si j'ai perdu l'accès à mon compte étudiant ?",
-        "Quelle est la durée minimale d'un stage de licence ?",
-        "La bibliothèque est-elle ouverte le samedi 3 octobre 2026 ?",
-        "Un étudiant salarié avec un revenu familial inférieur à 15 000 dinars peut-il demander une aide complémentaire ?",
-        "Puis-je emprunter 12 livres à la bibliothèque ?",
-        "L'université peut-elle me demander mon mot de passe par courriel ?",
-        "Que se passe-t-il si je suis absent à un examen sans justificatif ?",
-        "Quand a lieu la session de rattrapage ?",
-        "Quelle est la politique de l'université concernant les fusées étudiantes ?",
-        "Puis-je obtenir une bourse si mon justificatif de revenu manque ?",
-    ]
-    for i, ex in enumerate(examples):
-        if st.button(ex, key=f"ex_{i}", use_container_width=True):
-            st.session_state["query_input"] = ex
-
-    st.markdown("---")
-    st.caption(
-        f"**FreeLLMAPI** : `{Config.FREELLM_BASE_URL}`\n\n"
-        f"**Modèle demandé** : `{main_model}`\n\n"
-        f"**Embeddings** : `{Config.EMBEDDING_MODEL.split('/')[-1]}`"
+if not index_available:
+    st.error(
+        "La base documentaire n'a pas pu être chargée. "
+        f"Vérifiez l'index vectoriel et la configuration. Détail : {index_error}"
     )
 
 
-# -----------------------------------------------------------------------------
-# Zone de saisie
-# -----------------------------------------------------------------------------
-query = st.text_area(
-    "📝 Votre question",
-    key="query_input",
-    height=90,
-    placeholder="Ex. : Puis-je m'inscrire après le 15 septembre ?",
+# ---------------------------------------------------------------------
+# Bloc d'accueil — affiché AVANT la zone de question (si aucun résultat)
+# ---------------------------------------------------------------------
+if not st.session_state.get("last_result"):
+    st.markdown(
+        """
+        <div class="welcome-card">
+            <div class="welcome-title">Comment pouvons-nous vous aider ?</div>
+            <div class="welcome-text">
+                Posez une question sur les inscriptions, les examens, les bourses,
+                les stages, la bibliothèque ou les services numériques.<br>
+                Vous pouvez également choisir une question suggérée dans le panneau latéral.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ---------------------------------------------------------------------
+# Zone de question
+# ---------------------------------------------------------------------
+st.markdown('<div class="section-heading">Poser une question</div>',
+            unsafe_allow_html=True)
+st.markdown(
+    '<div class="section-caption">Formulez une question précise concernant les services et les règles universitaires.</div>',
+    unsafe_allow_html=True,
 )
+
+with st.popover("Parcourir les questions suggérées", use_container_width=True):
+    st.markdown("**Sélectionnez une question pour la reprendre dans le champ ci-dessous.**")
+    suggestion_cols = st.columns(2)
+    for index, example in enumerate(EXAMPLES):
+        with suggestion_cols[index % 2]:
+            if st.button(
+                example,
+                key=f"question_suggestion_{index}",
+                use_container_width=True,
+            ):
+                st.session_state["query_input"] = example
+                st.rerun()
+
+with st.form("question_form", clear_on_submit=False):
+    query = st.text_area(
+        "Votre question",
+        key="query_input",
+        height=105,
+        placeholder="Écrivez votre question ou choisissez une suggestion ci-dessus...",
+        label_visibility="collapsed",
+    )
+
+    left, right = st.columns([1, 5])
+    with left:
+        submitted = st.form_submit_button(
+            "Rechercher",
+            type="primary",
+            use_container_width=True,
+        )
+    with right:
+        st.markdown(
+            "<div style='padding-top:10px;color:#8290A1;font-size:12px;'>"
+            "Vous pouvez modifier librement une suggestion ou saisir une nouvelle question."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+
 query_clean = (query or "").strip()
 
-col_a, col_b = st.columns([1, 5])
-with col_a:
-    submitted = st.button(
-        "🔍 Rechercher",
-        type="primary",
-        use_container_width=True,
-    )
-with col_b:
-    st.caption(
-        "L'assistant répond uniquement à partir du corpus officiel et refuse "
-        "explicitement les questions hors sujet."
-    )
+
+# ---------------------------------------------------------------------
+# Exécution du pipeline RAG
+# ---------------------------------------------------------------------
+if submitted:
+    if not query_clean:
+        st.warning("Veuillez saisir une question avant de lancer la recherche.")
+    elif not index_available:
+        st.error("La base documentaire est indisponible. La recherche ne peut pas démarrer.")
+    else:
+        try:
+            with st.spinner("Analyse de la question et recherche dans les documents..."):
+                result = answer(
+                    query_clean,
+                    k=top_k,
+                    floor=floor,
+                    model=Config.FREELLM_MODEL,
+                )
+
+            st.session_state["last_result"] = result
+            st.session_state["last_query"] = query_clean
+            st.session_state["last_top_k"] = top_k
+            st.session_state["last_floor"] = floor
+            st.session_state["last_model"] = Config.FREELLM_MODEL
+            st.session_state["last_actual_model"] = result.get("actual_model")
+            st.session_state["baseline_result"] = None
+
+        except Exception as exc:
+            message = str(exc)
+            st.session_state["last_result"] = None
+            st.session_state["last_query"] = ""
+            st.session_state["last_actual_model"] = None
+            st.session_state["baseline_result"] = None
+
+            if "429" in message or "RateLimit" in message or "RESOURCE_EXHAUSTED" in message:
+                st.warning(
+                    "Le service de génération est temporairement saturé. "
+                    "Patientez quelques instants, puis réessayez ou choisissez un autre modèle."
+                )
+            elif "Connection" in message or "refused" in message.lower():
+                st.error(
+                    "Le service FreeLLMAPI ne répond pas. Vérifiez qu'il est lancé "
+                    f"et accessible à l'adresse `{Config.FREELLM_BASE_URL}`."
+                )
+            else:
+                st.error(f"Une erreur est survenue pendant la génération : {message}")
 
 
-# -----------------------------------------------------------------------------
-# Traitement de la requête
-# -----------------------------------------------------------------------------
-if submitted and query_clean:
-    try:
-        with st.spinner("Recherche dans le corpus et génération de la réponse…"):
-            result = answer(query_clean, k=top_k, floor=floor, model=main_model)
-
-        st.session_state["last_result"] = result
-        st.session_state["last_query"] = query_clean
-        st.session_state["last_top_k"] = top_k
-        st.session_state["last_floor"] = floor
-        st.session_state["last_model"] = main_model
-        st.session_state["last_actual_model"] = result.get("actual_model")
-        st.session_state["baseline_result"] = None
-
-    except Exception as e:
-        msg = str(e)
-        st.session_state["last_result"] = None
-        st.session_state["last_query"] = ""
-        st.session_state["last_actual_model"] = None
-        st.session_state["baseline_result"] = None
-
-        if "429" in msg or "RateLimit" in msg or "RESOURCE_EXHAUSTED" in msg:
-            st.warning(
-                "⏳ Tous les providers du routeur sont temporairement saturés (429). "
-                "Patiente 30–60 s puis réessaie — ou change de modèle dans la sidebar."
-            )
-        elif "Connection" in msg or "refused" in msg.lower():
-            st.error(
-                "❌ FreeLLMAPI ne répond pas. Vérifie que l'application Windows est lancée "
-                f"et écoute bien sur `{Config.FREELLM_BASE_URL}`."
-            )
-        else:
-            st.error(f"Erreur lors de la génération : {msg}")
-
-elif submitted and not query_clean:
-    st.warning("Merci de saisir une question.")
-
-
-# -----------------------------------------------------------------------------
-# Affichage du résultat
-# -----------------------------------------------------------------------------
-result = st.session_state["last_result"]
-last_query = st.session_state["last_query"]
+# ---------------------------------------------------------------------
+# Affichage de la réponse
+# ---------------------------------------------------------------------
+result = st.session_state.get("last_result")
+last_query = st.session_state.get("last_query", "")
 
 if result:
-    # --- Question ---
-    st.markdown("#### 📌 Question")
-    st.info(last_query)
+    st.markdown('<div class="top-line"></div>', unsafe_allow_html=True)
 
-    # --- Réponse ---
-    st.markdown("#### ✅ Réponse")
-    if result["refused"]:
+    st.markdown('<div class="section-heading">Résultat de la recherche</div>',
+                unsafe_allow_html=True)
+
+    # --- Bandeau avec le modèle FreeLLMAPI réellement utilisé + timings ---
+    render_result_meta(result)
+
+    if result.get("refused"):
         st.markdown(
-            f'<div class="answer-refused">🚫 {clean_html(result["answer"])}</div>',
+            f'<div class="refusal-panel">{safe_html(result.get("answer"))}</div>',
             unsafe_allow_html=True,
         )
         if result.get("reason"):
             st.caption(f"Motif du refus : {result['reason']}")
     else:
         st.markdown(
-            f'<div class="answer-ok">{clean_html(result["answer"])}</div>',
+            f"""
+            <div class="panel">
+                <div class="answer-text">{safe_html(result.get("answer"))}</div>
+            </div>
+            """,
             unsafe_allow_html=True,
         )
 
-    # --- Sources regroupées par document ---
-    if result["sources"]:
-        n_docs = len({s["source"] for s in result["sources"]})
+    # Sources documentaires regroupées par fichier
+    sources = result.get("sources") or []
+    if sources:
+        grouped_sources = defaultdict(list)
+        for source in sources:
+            grouped_sources[source.get("source", "Document non identifié")].append(source)
+
+        st.markdown('<div class="top-line"></div>', unsafe_allow_html=True)
         st.markdown(
-            f"#### 📚 Sources utilisées ({n_docs} document(s), "
-            f"{len(result['sources'])} passage(s))"
+            f'<div class="section-heading">Sources documentaires '
+            f'<span style="color:#8290A1;font-size:13px;font-weight:500;">'
+            f'({len(grouped_sources)} document(s), {len(sources)} passage(s))'
+            f'</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="section-caption">Documents et extraits utilisés pour construire la réponse.</div>',
+            unsafe_allow_html=True,
         )
 
-        grouped = defaultdict(list)
-        for s in result["sources"]:
-            grouped[s["source"]].append(s)
-
-        for source_file, passages in grouped.items():
+        for source_file, passages in grouped_sources.items():
             first = passages[0]
-            st.markdown(
-                render_source_document(source_file, first.get("titre") or source_file),
-                unsafe_allow_html=True,
-            )
-            for s in passages:
+            title = first.get("titre") or source_file
+
+            with st.expander(f"{title} — {len(passages)} passage(s)", expanded=False):
                 st.markdown(
-                    render_passage_card(
-                        s["rank"], s["score"], s.get("section", ""), s["extrait"]
-                    ),
+                    render_source_document(source_file, title),
                     unsafe_allow_html=True,
                 )
+                for passage in passages:
+                    st.markdown(
+                        render_passage_card(
+                            passage.get("rank", "-"),
+                            passage.get("score", "-"),
+                            passage.get("section", ""),
+                            passage.get("extrait", ""),
+                        ),
+                        unsafe_allow_html=True,
+                    )
+    elif not result.get("refused"):
+        st.info("Aucune source documentaire n'a été retournée pour cette réponse.")
 
-    # --- Timings (affiche le modèle demandé ET le modèle réellement utilisé) ---
-    if "timings" in result:
-        t = result["timings"]
-        requested = result.get("model_used", "auto")
-        actual = result.get("actual_model")
-
-        if actual and actual != requested:
-            st.caption(
-                f"⏱️ **FreeLLMAPI** (`{requested}` → `{actual}`) — "
-                f"Retrieval : {t['retrieve']} s · LLM : {t['llm']} s · "
-                f"Total : {t['total']} s"
-            )
-        else:
-            shown = actual or requested
-            st.caption(
-                f"⏱️ **FreeLLMAPI · `{shown}`** — "
-                f"Retrieval : {t['retrieve']} s · LLM : {t['llm']} s · "
-                f"Total : {t['total']} s"
-            )
-
-    # --- Baseline (LLM seul, sans corpus) ---
+    # Comparaison avec le LLM seul, sans corpus
     if compare_baseline:
-        st.markdown("---")
-        st.markdown("#### 🔬 Comparaison : LLM seul (sans corpus)")
+        st.markdown('<div class="top-line"></div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="section-heading">Comparaison : génération sans RAG</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="section-caption">Cette réponse est produite sans consulter les documents universitaires.</div>',
+            unsafe_allow_html=True,
+        )
+
         if not st.session_state.get("baseline_result"):
             try:
-                with st.spinner("Interrogation du LLM seul…"):
+                with st.spinner("Génération de la réponse sans corpus..."):
                     st.session_state["baseline_result"] = answer_llm_alone(last_query)
-            except Exception as e:
-                st.error(f"Erreur LLM seul : {e}")
+            except Exception as exc:
+                st.error(f"Erreur pendant la comparaison : {exc}")
 
-        if st.session_state.get("baseline_result"):
-            st.warning(st.session_state["baseline_result"])
-            st.caption(
-                "⚠️ Ce mode **n'utilise pas le corpus**. Le LLM peut inventer des "
-                "informations — c'est précisément ce que le RAG évite."
+        baseline = st.session_state.get("baseline_result")
+        if baseline:
+            st.markdown(
+                f"""
+                <div class="panel">
+                    <div class="answer-label">Réponse du LLM seul</div>
+                    <div class="answer-text">{safe_html(baseline)}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.warning(
+                "Cette réponse n'utilise pas le corpus documentaire. "
+                "Elle peut contenir des informations non vérifiées ou incorrectes."
             )
 
-elif not submitted:
-    st.info(
-        "👋 Posez une question ci-dessus ou cliquez sur un exemple dans la "
-        "barre latérale pour commencer."
-    )
+
+# ---------------------------------------------------------------------
+# Pied de page
+# ---------------------------------------------------------------------
+st.markdown(
+    """
+    <div class="footer">
+        Assistant documentaire universitaire · Système de recherche augmentée par génération (RAG)
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
