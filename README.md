@@ -6,8 +6,7 @@ Il répond aux questions des étudiants **uniquement à partir du corpus officie
 
 ---
 
-## Vidéo de démonstration
-<video src="https://github.com/user-attachments/assets/3b4ddb36-0553-4bda-b936-9b77bc00addb" controls width="100%"></video>
+<video src="https://github.com/user-attachments/assets/f444c1bb-a50c-4801-88d8-cc50bec73ef6" controls width="100%"></video>
 ---
 
 ## Fonctionnalités
